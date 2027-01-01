@@ -1,0 +1,22 @@
+# Release artifacts & local build outputs
+releases/
+build/
+*.hap
+*.app
+*.hsp
+
+# Signing keys & certificates (NEVER commit private keys or local certs)
+signing/
+*.p12
+*.jks
+*.cer
+*.csr
+*.p7b
+*.pem
+
+# IDE & OS metadata
+.idea/
+.vscode/
+*.log
+.DS_Store
+Thumbs.db
