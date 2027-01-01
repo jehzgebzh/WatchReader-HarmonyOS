@@ -492,7 +492,9 @@ foreach ($modName in @("wearable", "entry")) {
     $info = $verifiedModules[$modName]
     $releaseHapName = "WatchReader-${modName}-v${ExpectedVersionName}-code${ExpectedVersionCode}-signed.hap"
     $otaHapPath = Join-Path $otaOutDir $releaseHapName
-    Copy-Item -Force $info.sourcePath $otaHapPath
+    if ($info.sourcePath -ne $otaHapPath) {
+        Copy-Item -Force $info.sourcePath $otaHapPath
+    }
     $uploadAssets += $otaHapPath
 
     if ($CopyToDesktop) {
@@ -519,8 +521,19 @@ $otaAppPath = ""
 if ($AppBundlePath -and (Test-Path $AppBundlePath -PathType Leaf)) {
     $releaseAppName = "WatchReader-v${ExpectedVersionName}-code${ExpectedVersionCode}-signed.app"
     $otaAppPath = Join-Path $otaOutDir $releaseAppName
-    Copy-Item -Force $AppBundlePath $otaAppPath
-    $uploadAssets += $otaAppPath
+    if ($AppBundlePath -ne $otaAppPath) {
+        Copy-Item -Force $AppBundlePath $otaAppPath
+    }
+    if ($Target -eq "GitHubRelease") {
+        # GitHub Releases rejects bare `.app` asset extension (HTTP 422); wrap as `.app.zip`
+        $appZipPath = "$otaAppPath.zip"
+        if (Test-Path $appZipPath) { Remove-Item -Force $appZipPath }
+        Compress-Archive -Path $otaAppPath -DestinationPath $appZipPath -Force
+        $uploadAssets += $appZipPath
+        Write-Host "  已打包 APP 总包供 GitHub Releases 上传: $(Split-Path -Leaf $appZipPath)"
+    } else {
+        $uploadAssets += $otaAppPath
+    }
 }
 
 function Build-ManifestObject([string]$MainModName, [bool]$IncludePackagesMap) {
@@ -603,8 +616,9 @@ switch ($Target) {
                 [void]$notesBuilder.AppendLine("- ``$($p.hapFileName)`` ($($p.sizeBytes) bytes) — ``$($p.sha256)``")
             }
             if ($otaAppPath) {
-                $appFi = Get-Item $otaAppPath
-                $appSha = (Get-FileHash -Path $otaAppPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                $appAssetPath = if ($Target -eq "GitHubRelease" -and (Test-Path "$otaAppPath.zip")) { "$otaAppPath.zip" } else { $otaAppPath }
+                $appFi = Get-Item $appAssetPath
+                $appSha = (Get-FileHash -Path $appAssetPath -Algorithm SHA256).Hash.ToLowerInvariant()
                 [void]$notesBuilder.AppendLine("- ``$($appFi.Name)`` ($($appFi.Length) bytes) — ``$appSha``")
             }
             [System.IO.File]::WriteAllText($tmpNotesFile, $notesBuilder.ToString(), $utf8NoBom)
