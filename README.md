@@ -10,7 +10,7 @@
 
 | 项目 | 规格说明 |
 | --- | --- |
-| 应用包名 (`bundleName`) | `com.watchreader.harmony` |
+| 应用包名 (`bundleName`) | `com.watchreader.hos` |
 | 当前版本 | `v3.2.9` (`versionCode = 72`) |
 | 目标 / 兼容 SDK | HarmonyOS NEXT `6.1.1(24)`（ArkTS / Stage 模型） |
 | 支持设备 | 智能手表（`wearable`）/ 手机 / 折叠屏 / 平板（`entry`） |
