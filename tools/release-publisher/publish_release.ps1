@@ -93,20 +93,33 @@ function Get-CertSha256FromPemFile([string]$PemFilePath) {
         throw "证书文件不存在：$PemFilePath"
     }
     $text = [System.IO.File]::ReadAllText($PemFilePath, [System.Text.Encoding]::UTF8)
-    $m = [regex]::Match($text, '-----BEGIN CERTIFICATE-----\s*([A-Za-z0-9+/=\r\n]+?)\s*-----END CERTIFICATE-----')
-    if (-not $m.Success) {
+    $matches = [regex]::Matches($text, '-----BEGIN CERTIFICATE-----\s*([A-Za-z0-9+/=\r\n]+?)\s*-----END CERTIFICATE-----')
+    if ($matches.Count -eq 0) {
         throw "无法在证书文件中找到 PEM 证书块：$PemFilePath"
     }
-    $b64 = ($m.Groups[1].Value -replace '\s+', '')
-    $certBytes = [Convert]::FromBase64String($b64)
-    $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (,$certBytes)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $hashBytes = $sha.ComputeHash($cert.RawData)
-        return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
-    } finally {
-        $sha.Dispose()
+    $firstFp = ""
+    foreach ($m in $matches) {
+        $b64 = ($m.Groups[1].Value -replace '\s+', '')
+        $certBytes = [Convert]::FromBase64String($b64)
+        $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (,$certBytes)
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $hashBytes = $sha.ComputeHash($cert.RawData)
+            $fp = ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+        } finally {
+            $sha.Dispose()
+        }
+        if (-not $firstFp) { $firstFp = $fp }
+        $isCa = $false
+        foreach ($ext in $cert.Extensions) {
+            if ($ext -is [System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]) {
+                $isCa = $ext.CertificateAuthority
+            }
+        }
+        # Prefer the leaf (end-entity) certificate regardless of chain ordering
+        if (-not $isCa) { return $fp }
     }
+    return $firstFp
 }
 
 function Save-PublishReport([hashtable]$ReportObj) {
