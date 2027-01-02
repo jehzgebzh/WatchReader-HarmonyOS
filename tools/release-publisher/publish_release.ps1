@@ -7,27 +7,24 @@
     1. Reads expected bundleName / versionCode / versionName from AppScope/app.json5
        and expected signing certificate SHA-256 from build-profile.json5 (or explicit overrides).
     2. Mirrors the project to an ASCII staging directory (safe for Chinese workspace paths),
-       runs core unit tests (unless -SkipUnitTests), and builds signed wearable HAP,
-       entry HAP, and APP bundle (unless -SkipBuild).
-    3. Runs a strict, non-bypassable Self-Verification Gate on BOTH wearable and entry HAPs
+       runs core unit tests (unless -SkipUnitTests), and builds signed wearable HAP
+       and APP bundle (unless -SkipBuild).
+    3. Runs a strict, non-bypassable Self-Verification Gate on the wearable HAP
        BEFORE generating latest.json or uploading anything:
        - File existence, non-empty size (>= 100KB), ZIP/HAP magic header (PK\x03\x04), SHA-256
        - hap-sign-tool verify-app & verify-profile + leaf certificate SHA-256 exact match
-       - Binary module.json inspection confirming bundleName, versionCode, versionName, module.name
+       - Binary module.json inspection confirming bundleName, versionCode, versionName,
+         module.name == "wearable", and deviceTypes == ["wearable"]
        If ANY check fails, publishing is ABORTED immediately (exit 2).
-    4. Generates releases/ota/latest.json (+ latest-wearable.json, latest-entry.json) with UTF-8
-       (no BOM) and publishes to Directory, WebDAV, HttpPut, or GitHubRelease.
+    4. Generates releases/ota/latest.json with UTF-8 (no BOM) and publishes to Directory,
+       WebDAV, HttpPut, or GitHubRelease.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet("Directory", "WebDAV", "HttpPut", "GitHubRelease")]
     [string]$Target = "Directory",
 
-    [ValidateSet("wearable", "entry")]
-    [string]$PrimaryModule = "wearable",
-
     [string]$WearableHapPath = "",
-    [string]$EntryHapPath = "",
     [string]$AppBundlePath = "",
     [string]$StageDir = (Join-Path $env:TEMP "watchreader_release_stage"),
     [switch]$KeepStage,
@@ -47,7 +44,7 @@ param(
     [string]$Password = "",
     [string]$BearerToken = "",
     [string]$GitHubRepo = "jehzgebzh/WatchReader-HarmonyOS",
-    [string]$Changelog = "腕阅 WatchReader HarmonyOS NEXT 多端自适应（手表 + 手机/平板）版本发布"
+    [string]$Changelog = "腕阅 WatchReader HarmonyOS NEXT 智能手表版发布"
 )
 
 Set-StrictMode -Version Latest
@@ -205,11 +202,11 @@ if (-not $ExpectedSignerSha256) {
     $ExpectedSignerSha256 = ($ExpectedSignerSha256 -replace ':', '').Trim().ToLowerInvariant()
 }
 
-Write-Stage "阶段 1/3 · HarmonyOS NEXT 统一构建与签名"
+Write-Stage "阶段 1/3 · HarmonyOS NEXT 智能手表版构建与签名"
 Write-Host "  目标包名   : $ExpectedBundleName"
 Write-Host "  期望版本   : v$ExpectedVersionName (versionCode=$ExpectedVersionCode)"
 Write-Host "  期望证书   : $ExpectedSignerSha256"
-Write-Host "  主清单模块 : $PrimaryModule"
+Write-Host "  构建模块   : wearable"
 Write-Host "  发布目标   : $Target"
 
 $builtInStage = $false
@@ -263,10 +260,6 @@ if (-not $SkipBuild) {
         & hvigorw assembleHap --mode module -p module=wearable@default -p product=default --no-daemon
         if ($LASTEXITCODE -ne 0) { throw "wearable@default 构建失败 (EXIT=$LASTEXITCODE)" }
 
-        Write-Host "  执行: hvigorw assembleHap entry@default"
-        & hvigorw assembleHap --mode module -p module=entry@default -p product=default --no-daemon
-        if ($LASTEXITCODE -ne 0) { throw "entry@default 构建失败 (EXIT=$LASTEXITCODE)" }
-
         Write-Host "  执行: hvigorw assembleApp"
         & hvigorw assembleApp --mode project -p product=default --no-daemon
         if ($LASTEXITCODE -ne 0) { throw "assembleApp 构建失败 (EXIT=$LASTEXITCODE)" }
@@ -280,9 +273,6 @@ $artifactRoot = if ($builtInStage) { $StageDir } else { $repoRoot }
 if (-not $WearableHapPath) {
     $WearableHapPath = Join-Path $artifactRoot "wearable\build\default\outputs\default\wearable-default-signed.hap"
 }
-if (-not $EntryHapPath) {
-    $EntryHapPath = Join-Path $artifactRoot "entry\build\default\outputs\default\entry-default-signed.hap"
-}
 if (-not $AppBundlePath) {
     $defaultAppCandidate = Join-Path $artifactRoot "build\outputs\default\watchreader_release_stage-default-signed.app"
     if (Test-Path $defaultAppCandidate -PathType Leaf) {
@@ -294,9 +284,9 @@ if (-not $AppBundlePath) {
 }
 
 # ============================================================================
-# Stage 2: Mandatory 3-Gate Self-Verification on BOTH wearable and entry HAPs
+# Stage 2: Mandatory 3-Gate Self-Verification on wearable HAP
 # ============================================================================
-Write-Stage "阶段 2/3 · 双端安装包强制自我校验（不通过严禁发包）"
+Write-Stage "阶段 2/3 · 手表安装包强制自我校验（不通过严禁发包）"
 
 $checkRecords = @()
 $allPassed = $true
@@ -317,8 +307,7 @@ New-Item -ItemType Directory -Force -Path $tmpVerifyDir | Out-Null
 
 try {
     $targets = @(
-        @{ Module = "wearable"; HapPath = $WearableHapPath; DeviceTypes = @("wearable") },
-        @{ Module = "entry";    HapPath = $EntryHapPath;    DeviceTypes = @("phone", "tablet", "2in1") }
+        @{ Module = "wearable"; HapPath = $WearableHapPath; DeviceTypes = @("wearable") }
     )
 
     foreach ($t in $targets) {
@@ -411,21 +400,24 @@ try {
                     $actualCode = [int]$modObj.app.versionCode
                     $actualName = [string]$modObj.app.versionName
                     $actualModName = [string]$modObj.module.name
+                    $actualDevTypes = @($modObj.module.deviceTypes)
 
                     $okPkg = ($actualPkg -eq $ExpectedBundleName)
                     $okCode = ($actualCode -eq $ExpectedVersionCode)
                     $okName = ($actualName -eq $ExpectedVersionName)
                     $okMod = ($actualModName -eq $modName)
+                    $okDev = ($actualDevTypes.Count -eq 1 -and [string]$actualDevTypes[0] -eq "wearable")
 
-                    if ($okPkg -and $okCode -and $okName -and $okMod) {
+                    if ($okPkg -and $okCode -and $okName -and $okMod -and $okDev) {
                         $metaOk = $true
-                        $metaDetail = "bundleName=$actualPkg, module=$actualModName, versionName=$actualName, versionCode=$actualCode"
+                        $metaDetail = "bundleName=$actualPkg, module=$actualModName, versionName=$actualName, versionCode=$actualCode, deviceTypes=$($actualDevTypes -join ',')"
                     } else {
                         $errs = @()
                         if (-not $okPkg) { $errs += "bundleName不符($actualPkg!=$ExpectedBundleName)" }
                         if (-not $okMod) { $errs += "module不符($actualModName!=$modName)" }
                         if (-not $okCode) { $errs += "versionCode不符($actualCode!=$ExpectedVersionCode)" }
                         if (-not $okName) { $errs += "versionName不符($actualName!=$ExpectedVersionName)" }
+                        if (-not $okDev) { $errs += "deviceTypes非纯wearable($($actualDevTypes -join ','))" }
                         $metaDetail = $errs -join "；"
                     }
                 }
@@ -472,6 +464,10 @@ if (-not $allPassed) {
 Write-Stage "阶段 3/3 · 生成更新清单并推送发布（Target=$Target）"
 
 if (-not (Test-Path $otaOutDir)) { New-Item -ItemType Directory -Force -Path $otaOutDir | Out-Null }
+# Clean legacy phone/tablet or split manifest files from releases/ota
+Get-ChildItem -LiteralPath $otaOutDir -File -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -like "WatchReader-entry-*" -or $_.Name -in @("latest-entry.json", "latest-wearable.json")
+} | Remove-Item -Force -ErrorAction SilentlyContinue
 
 function Get-EffectiveUrl([string]$FileName) {
     if ($BaseDownloadUrl) {
@@ -489,7 +485,7 @@ $uploadAssets = @()
 $unsignedAssets = @()
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
-foreach ($modName in @("wearable", "entry")) {
+foreach ($modName in @("wearable")) {
     $info = $verifiedModules[$modName]
     $releaseHapName = "WatchReader-${modName}-v${ExpectedVersionName}-code${ExpectedVersionCode}-signed.hap"
     $otaHapPath = Join-Path $otaOutDir $releaseHapName
@@ -575,22 +571,14 @@ function Build-ManifestObject([string]$MainModName, [bool]$IncludePackagesMap) {
     return $obj
 }
 
-$latestManifestObj = Build-ManifestObject -MainModName $PrimaryModule -IncludePackagesMap $true
-$wearableManifestObj = Build-ManifestObject -MainModName "wearable" -IncludePackagesMap $false
-$entryManifestObj = Build-ManifestObject -MainModName "entry" -IncludePackagesMap $false
+$latestManifestObj = Build-ManifestObject -MainModName "wearable" -IncludePackagesMap $true
 
 $otaLatestPath = Join-Path $otaOutDir "latest.json"
-$otaWearableManifestPath = Join-Path $otaOutDir "latest-wearable.json"
-$otaEntryManifestPath = Join-Path $otaOutDir "latest-entry.json"
 
 [System.IO.File]::WriteAllText($otaLatestPath, ($latestManifestObj | ConvertTo-Json -Depth 6), $utf8NoBom)
-[System.IO.File]::WriteAllText($otaWearableManifestPath, ($wearableManifestObj | ConvertTo-Json -Depth 6), $utf8NoBom)
-[System.IO.File]::WriteAllText($otaEntryManifestPath, ($entryManifestObj | ConvertTo-Json -Depth 6), $utf8NoBom)
 
-$uploadAssets += @($otaLatestPath, $otaWearableManifestPath, $otaEntryManifestPath)
+$uploadAssets += @($otaLatestPath)
 Write-Host "  已生成清单: $otaLatestPath"
-Write-Host "  已生成清单: $otaWearableManifestPath"
-Write-Host "  已生成清单: $otaEntryManifestPath"
 
 $publishedLocation = $otaOutDir
 switch ($Target) {
@@ -625,7 +613,7 @@ switch ($Target) {
             [void]$notesBuilder.AppendLine($Changelog)
             [void]$notesBuilder.AppendLine("")
             [void]$notesBuilder.AppendLine("### 安装包校验信息 (SHA-256)")
-            foreach ($modName in @("wearable", "entry")) {
+            foreach ($modName in @("wearable")) {
                 $p = $packagesMap[$modName]
                 [void]$notesBuilder.AppendLine("- ``$($p.hapFileName)`` ($($p.sizeBytes) bytes) — ``$($p.sha256)``")
             }
@@ -685,9 +673,8 @@ if ($builtInStage -and -not $KeepStage -and (Test-Path $StageDir)) {
 }
 
 Write-Host ""
-Write-Host "=== HarmonyOS 发布完成（双端自我校验全通过） ===" -ForegroundColor Green
+Write-Host "=== HarmonyOS 智能手表版发布完成（自我校验全通过） ===" -ForegroundColor Green
 Write-Host "  latest.json : $otaLatestPath"
 Write-Host "  wearable    : $($packagesMap['wearable'].hapFileName) ($($packagesMap['wearable'].sha256))"
-Write-Host "  entry       : $($packagesMap['entry'].hapFileName) ($($packagesMap['entry'].sha256))"
 Write-Host "  Report      : $reportPath"
 exit 0
