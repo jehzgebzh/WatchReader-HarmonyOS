@@ -12,8 +12,8 @@
 | --- | --- |
 | 应用包名 (`bundleName`) | `com.watchreader.hos` |
 | 当前版本 | `v3.2.9` (`versionCode = 72`) |
-| 目标 / 兼容 SDK | HarmonyOS NEXT `6.1.1(24)`（ArkTS / Stage 模型） |
-| 支持设备 | 智能手表（`wearable`）/ 手机 / 折叠屏 / 平板（`entry`） |
+| 最低兼容 / 目标 SDK | HarmonyOS `5.0.0(12)` ~ `6.1.1(24)`（ArkTS / Stage 模型） |
+| 支持设备 | 智能手表（`wearable`）/ 手机 / 平板（`entry`） |
 | 默认更新清单 URL | `https://github.com/jehzgebzh/WatchReader-HarmonyOS/releases/latest/download/latest.json` |
 | 上游原版仓库 | [jehzgebzh/WatchReader](https://github.com/jehzgebzh/WatchReader) |
 
@@ -25,21 +25,27 @@
 
 | 文件名 | 用途 |
 | --- | --- |
-| `WatchReader-wearable-vX.Y.Z-codeN-signed.hap` | 智能手表端（`wearable`）签名安装包 |
-| `WatchReader-entry-vX.Y.Z-codeN-signed.hap` | 手机 / 折叠屏 / 平板端（`entry`）签名安装包 |
-| `WatchReader-vX.Y.Z-codeN-signed.app` | HarmonyOS 多端应用总包 |
+| `WatchReader-wearable-vX.Y.Z-codeN-signed.hap` | 智能手表端（`wearable`）官方发布签名包 |
+| `WatchReader-entry-vX.Y.Z-codeN-signed.hap` | 手机 / 平板端（`entry`）官方发布签名包 |
+| `WatchReader-wearable-vX.Y.Z-codeN-unsigned.hap` | 智能手表端未签名包（供 `Auto-Installer` 等工具一键自签安装） |
+| `WatchReader-entry-vX.Y.Z-codeN-unsigned.hap` | 手机 / 平板端未签名包（供 `Auto-Installer` 等工具一键自签安装） |
+| `WatchReader-vX.Y.Z-codeN-signed.app.zip` | HarmonyOS 多端应用总包（解压 `.app` 用于华为 AGC 上架 / 开放式测试） |
 | `latest.json` | 多端统一线上更新清单（含 `packages.wearable` 与 `packages.entry`） |
 | `latest-wearable.json` | 手表端独立扁平清单 |
 | `latest-entry.json` | 手机 / 平板端独立扁平清单 |
 
 ---
 
-## 安装方式
+## 安装与分享方式
 
-因 HarmonyOS NEXT 限制普通三方应用在应用内直接静默覆盖安装 `.hap`：
+因 HarmonyOS NEXT 不允许普通用户像安卓 APK 那样直接点击 `.hap` 侧载安装，推荐以下两种方式：
 
-1. **应用内在线更新**：打开应用 →「线上自主更新」→ 检查更新并下载（自动校验包名、版本号、字节大小与 SHA-256）→ 点击 **「导出安装包」** 或通过 **「应用市场」** 升级。
-2. **命令行安装（`hdc`）**：
+1. **华为官方「开放式测试」链接（零门槛，推荐）**：
+   - 点开测试分享链接后，直接通过华为应用市场安装到手机、平板或手表，无需电脑、不会掉签。
+2. **自签侧载（`Auto-Installer`）**：
+   - 从 [GitHub Releases](https://github.com/jehzgebzh/WatchReader-HarmonyOS/releases) 下载对应设备的 **`-unsigned.hap`** 安装包；
+   - 打开开源工具 **`Auto-Installer`（小白调试助手，`likuai2010/auto-installer`）**，拖入 `.hap` 并登录个人华为账号，自动完成重签并安装至设备。
+3. **命令行安装（`hdc`，适合调试签名包 / 模拟器）**：
    ```powershell
    # 智能手表
    hdc install -r WatchReader-wearable-v3.2.9-code72-signed.hap
