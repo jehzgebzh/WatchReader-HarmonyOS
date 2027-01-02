@@ -21,30 +21,20 @@
 
 ## 发行包产物说明（GitHub Releases）
 
-每次发版均会通过强制三项自我校验（文件完整性与 SHA-256、鸿蒙签名与证书指纹、`module.json` 包名/版本号与纯 `wearable` 设备类型一致性）后上传以下产物：
+每次发版通过本地三项强制自我校验后，仅上传以下两个文件到 GitHub Releases：
 
 | 文件名 | 用途 |
 | --- | --- |
-| `WatchReader-wearable-vX.Y.Z-codeN-signed.hap` | 智能手表端（`wearable`）官方发布签名包 |
-| `WatchReader-wearable-vX.Y.Z-codeN-unsigned.hap` | 智能手表端未签名包（供 `Auto-Installer` 等工具一键自签安装到手表） |
-| `WatchReader-vX.Y.Z-codeN-signed.app.zip` | HarmonyOS 智能手表应用总包（解压 `.app` 用于华为 AGC 上架 / 开放式测试） |
-| `latest.json` | 智能手表线上更新清单 |
+| `WatchReader-wearable-vX.Y.Z-codeN-unsigned.hap` | 智能手表端未签名安装包（供 `Auto-Installer` 一键自签安装到手表） |
+| `latest.json` | 手表端线上更新清单（指向当前最新 `-unsigned.hap` 及 SHA-256 校验值） |
 
 ---
 
-## 安装与分享方式
+## 安装方式（Auto-Installer 自签侧载）
 
-因 HarmonyOS NEXT 不允许普通用户像安卓 APK 那样直接点击 `.hap` 侧载安装，推荐以下方式：
-
-1. **自签侧载（`Auto-Installer`，零门槛分享）**：
-   - 从 [GitHub Releases](https://github.com/jehzgebzh/WatchReader-HarmonyOS/releases) 下载 **`WatchReader-wearable-*-unsigned.hap`** 安装包；
-   - 打开开源工具 **`Auto-Installer`（小白调试助手，`likuai2010/auto-installer`）**，拖入 `.hap` 并登录个人华为账号，自动完成重签并安装至手表。
-2. **华为官方「开放式测试」链接（免电脑、不掉签）**：
-   - 将解压后的 `.app` 上传至华为 AppGallery Connect（AGC）「开放式测试」（设备类型仅勾选智能手表），添加测试人员华为账号后通过分享链接直接从华为应用市场安装到手表。
-3. **命令行安装（`hdc`，适合调试签名包 / 手表模拟器）**：
-   ```powershell
-   hdc install -r WatchReader-wearable-v3.2.9-code72-signed.hap
-   ```
+1. 从 [GitHub Releases](https://github.com/jehzgebzh/WatchReader-HarmonyOS/releases) 下载最新版的 **`WatchReader-wearable-*-unsigned.hap`**；
+2. 手表开启 **设置 → 系统和更新 → 开发人员选项 → 无线调试**，确保手表与电脑在同一 Wi-Fi 下；
+3. 打开开源工具 **`Auto-Installer`（小白调试助手，`likuai2010/auto-installer`）**，拖入 `.hap` 并登录个人华为账号，自动完成重签并安装至手表。
 
 ---
 
@@ -56,12 +46,9 @@
 # 1. 本地构建 + 手表端强制校验 + 生成 releases/ota/latest.json（不上传）
 powershell -ExecutionPolicy Bypass -File "tools\release-publisher\publish_release.ps1"
 
-# 2. 构建 + 手表端强制校验 + 生成 latest.json 并直接发布至 GitHub Releases
+# 2. 构建 + 强制校验 + 仅上传 -unsigned.hap 与 latest.json 至 GitHub Releases
 powershell -ExecutionPolicy Bypass -File "tools\release-publisher\publish_release.ps1" `
   -Target GitHubRelease `
   -GitHubRepo "jehzgebzh/WatchReader-HarmonyOS" `
   -Changelog "更新说明..."
-
-# 3. 本地局域网 / hdc rport 测试 OTA（支持 HTTP Range 206 断点续传）
-powershell -ExecutionPolicy Bypass -File "tools\release-publisher\serve_ota.ps1" -Port 8765
 ```
