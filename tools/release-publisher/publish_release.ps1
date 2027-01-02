@@ -486,6 +486,7 @@ function Get-EffectiveUrl([string]$FileName) {
 
 $packagesMap = [ordered]@{}
 $uploadAssets = @()
+$unsignedAssets = @()
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 foreach ($modName in @("wearable", "entry")) {
@@ -496,6 +497,19 @@ foreach ($modName in @("wearable", "entry")) {
         Copy-Item -Force $info.sourcePath $otaHapPath
     }
     $uploadAssets += $otaHapPath
+
+    # Also export unsigned HAP (for fans using Auto-Installer / custom re-signing)
+    $unsignedCandidate = Join-Path $artifactRoot "${modName}\build\default\outputs\default\${modName}-default-unsigned.hap"
+    if (Test-Path $unsignedCandidate -PathType Leaf) {
+        $releaseUnsignedName = "WatchReader-${modName}-v${ExpectedVersionName}-code${ExpectedVersionCode}-unsigned.hap"
+        $otaUnsignedPath = Join-Path $otaOutDir $releaseUnsignedName
+        if ($unsignedCandidate -ne $otaUnsignedPath) {
+            Copy-Item -Force $unsignedCandidate $otaUnsignedPath
+        }
+        $uploadAssets += $otaUnsignedPath
+        $unsignedAssets += $otaUnsignedPath
+        Write-Host "  已导出未签名安装包（供 Auto-Installer 自签使用）: $releaseUnsignedName"
+    }
 
     if ($CopyToDesktop) {
         $desktopHap = Join-Path ([Environment]::GetFolderPath('Desktop')) $releaseHapName
@@ -620,6 +634,15 @@ switch ($Target) {
                 $appFi = Get-Item $appAssetPath
                 $appSha = (Get-FileHash -Path $appAssetPath -Algorithm SHA256).Hash.ToLowerInvariant()
                 [void]$notesBuilder.AppendLine("- ``$($appFi.Name)`` ($($appFi.Length) bytes) — ``$appSha``")
+            }
+            if ($unsignedAssets.Count -gt 0) {
+                [void]$notesBuilder.AppendLine("")
+                [void]$notesBuilder.AppendLine("### 未签名安装包（供 Auto-Installer 等自签工具重签使用）")
+                foreach ($uf in $unsignedAssets) {
+                    $uFi = Get-Item $uf
+                    $uSha = (Get-FileHash -Path $uf -Algorithm SHA256).Hash.ToLowerInvariant()
+                    [void]$notesBuilder.AppendLine("- ``$($uFi.Name)`` ($($uFi.Length) bytes) — ``$uSha``")
+                }
             }
             [System.IO.File]::WriteAllText($tmpNotesFile, $notesBuilder.ToString(), $utf8NoBom)
 
