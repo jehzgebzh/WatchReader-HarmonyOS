@@ -32,6 +32,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipUnitTests,
     [switch]$CopyToDesktop,
+    [string]$ArchiveDir = (Join-Path ([Environment]::GetFolderPath('Desktop')) "腕阅HO"),
 
     [string]$ExpectedBundleName = "",
     [int]$ExpectedVersionCode = 0,
@@ -521,6 +522,15 @@ foreach ($modName in @("wearable")) {
 
     $uploadAssets += $otaUnsignedPath
     Write-Host "  已导出未签名手表安装包（发布上传产物）: $releaseUnsignedName ($unsignedSize bytes, sha256=$unsignedSha256)"
+
+    if ($ArchiveDir) {
+        if (-not (Test-Path -LiteralPath $ArchiveDir)) {
+            New-Item -ItemType Directory -Force -Path $ArchiveDir | Out-Null
+        }
+        $archivedHap = Join-Path $ArchiveDir $releaseUnsignedName
+        Copy-Item -Force -LiteralPath $otaUnsignedPath -Destination $archivedHap
+        Write-Host "  已归档安装包至：$archivedHap" -ForegroundColor Green
+    }
 
     if ($CopyToDesktop) {
         $desktopHap = Join-Path ([Environment]::GetFolderPath('Desktop')) $releaseUnsignedName
