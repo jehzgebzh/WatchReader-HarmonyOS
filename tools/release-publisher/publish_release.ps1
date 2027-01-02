@@ -25,6 +25,7 @@ param(
     [string]$Target = "Directory",
 
     [string]$WearableHapPath = "",
+    [string]$UnsignedHapPath = "",
     [string]$AppBundlePath = "",
     [string]$StageDir = (Join-Path $env:TEMP "watchreader_release_stage"),
     [switch]$KeepStage,
@@ -482,68 +483,73 @@ function Get-EffectiveUrl([string]$FileName) {
 
 $packagesMap = [ordered]@{}
 $uploadAssets = @()
-$unsignedAssets = @()
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 foreach ($modName in @("wearable")) {
     $info = $verifiedModules[$modName]
-    $releaseHapName = "WatchReader-${modName}-v${ExpectedVersionName}-code${ExpectedVersionCode}-signed.hap"
-    $otaHapPath = Join-Path $otaOutDir $releaseHapName
-    if ($info.sourcePath -ne $otaHapPath) {
-        Copy-Item -Force $info.sourcePath $otaHapPath
+    $releaseSignedName = "WatchReader-${modName}-v${ExpectedVersionName}-code${ExpectedVersionCode}-signed.hap"
+    $otaSignedPath = Join-Path $otaOutDir $releaseSignedName
+    if ($info.sourcePath -ne $otaSignedPath) {
+        Copy-Item -Force $info.sourcePath $otaSignedPath
     }
-    $uploadAssets += $otaHapPath
 
-    # Also export unsigned HAP (for fans using Auto-Installer / custom re-signing)
-    $unsignedCandidate = Join-Path $artifactRoot "${modName}\build\default\outputs\default\${modName}-default-unsigned.hap"
-    if (Test-Path $unsignedCandidate -PathType Leaf) {
-        $releaseUnsignedName = "WatchReader-${modName}-v${ExpectedVersionName}-code${ExpectedVersionCode}-unsigned.hap"
-        $otaUnsignedPath = Join-Path $otaOutDir $releaseUnsignedName
-        if ($unsignedCandidate -ne $otaUnsignedPath) {
-            Copy-Item -Force $unsignedCandidate $otaUnsignedPath
-        }
-        $uploadAssets += $otaUnsignedPath
-        $unsignedAssets += $otaUnsignedPath
-        Write-Host "  已导出未签名安装包（供 Auto-Installer 自签使用）: $releaseUnsignedName"
+    # Resolve & verify unsigned HAP (sole package uploaded to GitHub Releases for Auto-Installer)
+    $releaseUnsignedName = "WatchReader-${modName}-v${ExpectedVersionName}-code${ExpectedVersionCode}-unsigned.hap"
+    $otaUnsignedPath = Join-Path $otaOutDir $releaseUnsignedName
+    $unsignedCandidate = if ($UnsignedHapPath) {
+        $UnsignedHapPath
+    } elseif ($builtInStage) {
+        Join-Path $artifactRoot "${modName}\build\default\outputs\default\${modName}-default-unsigned.hap"
+    } else {
+        $otaUnsignedPath
     }
+    if (-not (Test-Path $unsignedCandidate -PathType Leaf)) {
+        throw "未找到未签名手表安装包：$unsignedCandidate"
+    }
+    if ($unsignedCandidate -ne $otaUnsignedPath) {
+        Copy-Item -Force $unsignedCandidate $otaUnsignedPath
+    }
+
+    $unsignedSize = (Get-Item $otaUnsignedPath).Length
+    $unsignedMagic = New-Object byte[] 4
+    $ufs = [System.IO.File]::OpenRead($otaUnsignedPath)
+    try { $uRead = $ufs.Read($unsignedMagic, 0, 4) } finally { $ufs.Close() }
+    if ($unsignedSize -lt 100KB -or $uRead -ne 4 -or $unsignedMagic[0] -ne 0x50 -or $unsignedMagic[1] -ne 0x4B -or $unsignedMagic[2] -ne 0x03 -or $unsignedMagic[3] -ne 0x04) {
+        throw "未签名安装包格式或体积异常：$otaUnsignedPath ($unsignedSize bytes)"
+    }
+    $unsignedSha256 = (Get-FileHash -Path $otaUnsignedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+    $uploadAssets += $otaUnsignedPath
+    Write-Host "  已导出未签名手表安装包（发布上传产物）: $releaseUnsignedName ($unsignedSize bytes, sha256=$unsignedSha256)"
 
     if ($CopyToDesktop) {
-        $desktopHap = Join-Path ([Environment]::GetFolderPath('Desktop')) $releaseHapName
-        Copy-Item -Force $info.sourcePath $desktopHap
+        $desktopHap = Join-Path ([Environment]::GetFolderPath('Desktop')) $releaseUnsignedName
+        Copy-Item -Force $otaUnsignedPath $desktopHap
         Write-Host "  已同步至电脑桌面：$desktopHap"
     }
 
-    $hapUrl = Get-EffectiveUrl -FileName $releaseHapName
+    $hapUrl = Get-EffectiveUrl -FileName $releaseUnsignedName
     $packagesMap[$modName] = [ordered]@{
         moduleName      = $modName
         deviceTypes     = $info.deviceTypes
-        hapFileName     = $releaseHapName
+        hapFileName     = $releaseUnsignedName
         hapUrl          = $hapUrl
-        packageFileName = $releaseHapName
+        packageFileName = $releaseUnsignedName
         packageUrl      = $hapUrl
-        sizeBytes       = $info.sizeBytes
-        sha256          = $info.sha256
+        sizeBytes       = $unsignedSize
+        sha256          = $unsignedSha256
         signerSha256    = $info.signerSha256
     }
 }
 
-$otaAppPath = ""
+# Keep signed .app locally in releases\ota\ (not uploaded to GitHub Releases)
 if ($AppBundlePath -and (Test-Path $AppBundlePath -PathType Leaf)) {
     $releaseAppName = "WatchReader-v${ExpectedVersionName}-code${ExpectedVersionCode}-signed.app"
     $otaAppPath = Join-Path $otaOutDir $releaseAppName
     if ($AppBundlePath -ne $otaAppPath) {
         Copy-Item -Force $AppBundlePath $otaAppPath
     }
-    if ($Target -eq "GitHubRelease") {
-        # GitHub Releases rejects bare `.app` asset extension (HTTP 422); wrap as `.app.zip`
-        $appZipPath = "$otaAppPath.zip"
-        if (Test-Path $appZipPath) { Remove-Item -Force $appZipPath }
-        Compress-Archive -Path $otaAppPath -DestinationPath $appZipPath -Force
-        $uploadAssets += $appZipPath
-        Write-Host "  已打包 APP 总包供 GitHub Releases 上传: $(Split-Path -Leaf $appZipPath)"
-    } else {
-        $uploadAssets += $otaAppPath
-    }
+    Write-Host "  已保留本地签名总包（仅本地存底，不上传 GitHub）: $releaseAppName"
 }
 
 function Build-ManifestObject([string]$MainModName, [bool]$IncludePackagesMap) {
@@ -612,26 +618,13 @@ switch ($Target) {
             $notesBuilder = New-Object System.Text.StringBuilder
             [void]$notesBuilder.AppendLine($Changelog)
             [void]$notesBuilder.AppendLine("")
-            [void]$notesBuilder.AppendLine("### 安装包校验信息 (SHA-256)")
+            [void]$notesBuilder.AppendLine("### 手表安装包校验信息 (SHA-256)")
             foreach ($modName in @("wearable")) {
                 $p = $packagesMap[$modName]
                 [void]$notesBuilder.AppendLine("- ``$($p.hapFileName)`` ($($p.sizeBytes) bytes) — ``$($p.sha256)``")
             }
-            if ($otaAppPath) {
-                $appAssetPath = if ($Target -eq "GitHubRelease" -and (Test-Path "$otaAppPath.zip")) { "$otaAppPath.zip" } else { $otaAppPath }
-                $appFi = Get-Item $appAssetPath
-                $appSha = (Get-FileHash -Path $appAssetPath -Algorithm SHA256).Hash.ToLowerInvariant()
-                [void]$notesBuilder.AppendLine("- ``$($appFi.Name)`` ($($appFi.Length) bytes) — ``$appSha``")
-            }
-            if ($unsignedAssets.Count -gt 0) {
-                [void]$notesBuilder.AppendLine("")
-                [void]$notesBuilder.AppendLine("### 未签名安装包（供 Auto-Installer 等自签工具重签使用）")
-                foreach ($uf in $unsignedAssets) {
-                    $uFi = Get-Item $uf
-                    $uSha = (Get-FileHash -Path $uf -Algorithm SHA256).Hash.ToLowerInvariant()
-                    [void]$notesBuilder.AppendLine("- ``$($uFi.Name)`` ($($uFi.Length) bytes) — ``$uSha``")
-                }
-            }
+            [void]$notesBuilder.AppendLine("")
+            [void]$notesBuilder.AppendLine("> 安装说明：下载 ``-unsigned.hap`` 后拖入 ``Auto-Installer``（小白调试助手），登录个人华为账号即可一键自签安装到 HarmonyOS NEXT 手表。")
             [System.IO.File]::WriteAllText($tmpNotesFile, $notesBuilder.ToString(), $utf8NoBom)
 
             $prevPref = $ErrorActionPreference
